@@ -12,6 +12,7 @@ Metrics (computed exactly on what the reader would see):
 - numeric_accuracy: share of numbers in the text that match a fact.
 - unsupported_claim_rate: share of findings that assert an effect for a block that isn't supported.
 - coverage: share of supported blocks that some finding cites.
+- direction_error_rate: share of notes that say "behind" when the player is ahead, or the reverse.
 - template_rate (verified only): how often the model note was replaced.
 
 Caveat: unsupported claims are detected with the same word rules the verifier uses, so the verified
@@ -130,6 +131,7 @@ def score(out: coach.CoachOutput, fs: dict) -> dict:
         "unsupported_findings": unsupported,
         "supported_blocks": len(supported),
         "supported_blocks_cited": sum(b in cited for b in supported),
+        "direction_errors": sum("direction" in x for x in coach.verify(out, fs).violations),
     }
 
 
@@ -141,6 +143,7 @@ def _aggregate(rows: list[dict]) -> dict:
         "numeric_accuracy": div(tot.get("numbers_correct", 0), tot.get("numbers", 0)),
         "unsupported_claim_rate": div(tot.get("unsupported_findings", 0), tot.get("findings", 0)),
         "coverage": div(tot.get("supported_blocks_cited", 0), tot.get("supported_blocks", 0)),
+        "direction_error_rate": div(tot.get("direction_errors", 0), len(rows)),
     }
 
 

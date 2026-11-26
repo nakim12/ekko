@@ -105,6 +105,39 @@ def test_recommendations_need_their_evidence():
     assert coach.verify(_out([ok_finding, other], [stop]), coach.facts(_report(stop=True))).ok
 
 
+def test_gold_direction_must_match_the_facts():
+    # Regression from the first live run: the player was 280 gold *ahead* after a loss and the
+    # model wrote "behind", with every number correct.
+    fs = coach.facts(_report(tilt=True, tilt_sign=1))
+    assert fs["tilt.direction"] == "ahead of your usual"
+    stop = Finding(
+        text="You won 55% of your games overall.", fact_ids=["stop_rule.overall_win_pct"]
+    )
+    wrong = Finding(
+        text="In games right after a loss, you're about 280 gold behind by minute 14.",
+        fact_ids=["tilt.gold_after_loss"],
+    )
+    right = Finding(
+        text="In games right after a loss, you're about 280 gold ahead by minute 14.",
+        fact_ids=["tilt.gold_after_loss"],
+    )
+    assert "direction" in " ".join(coach.verify(_out([wrong, stop]), fs).violations)
+    assert coach.verify(_out([right, stop]), fs).ok
+    slipped = _out([right, stop], summary="Your early game slips after a loss. Details below.")
+    assert not coach.verify(slipped, fs).ok
+    # The opposite sign, and a hedged sentence, are fine.
+    fs_behind = coach.facts(_report(tilt=True, tilt_sign=-1))
+    behind = Finding(
+        text="After a loss you start about 280 gold behind at minute 14.",
+        fact_ids=["tilt.gold_after_loss"],
+    )
+    assert coach.verify(_out([behind, stop]), fs_behind).ok
+    hedged = Finding(
+        text="Taking a break shows no clear effect on your gold.", fact_ids=["cooldown.supported"]
+    )
+    assert coach.verify(_out([behind, hedged]), fs_behind).ok
+
+
 def test_finding_count_is_enforced():
     fs = coach.facts(_report())
     one = Finding(text="Losing streaks show no clear effect.", fact_ids=["stop_rule.supported"])

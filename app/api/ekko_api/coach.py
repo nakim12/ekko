@@ -6,6 +6,7 @@
    recommendations chosen from APPROVED_ACTIONS.
 3. `verify(output, facts)` runs on every response:
    - every number in the text must equal a fact value;
+   - sentences about gold must match the tilt direction (ahead or behind);
    - cited fact IDs must exist;
    - no effect may be claimed for a finding whose facts aren't supported;
    - each recommendation needs its supporting finding;
@@ -48,6 +49,17 @@ HEDGES = re.compile(
 MATCHMAKER_CLAIM = re.compile(
     r"\b(rigged|loser'?s queue|matchmak\w* (?:is|was) (?:unfair|against))\b", re.IGNORECASE
 )
+# Sentences about gold or the early game must not contradict the tilt direction (a live run wrote
+# "428 gold behind" for a player who was 428 ahead).
+GOLD_CONTEXT = re.compile(
+    r"\b(gold|early game|lanes?|laning|start(?:s|ing)? (?:your|the) next)\b", re.I
+)
+COOLDOWN_CONTEXT = re.compile(r"\b(break|requeu\w*|queue again|wait\w*)\b", re.I)
+SAYS_BEHIND = re.compile(
+    r"\b(behind|trail\w*|slips?|slipp\w*|worse|falls? (?:behind|back)|lose ground|down by)\b", re.I
+)
+SAYS_AHEAD = re.compile(r"\b(ahead|better|up by|gain\w*)\b", re.I)
+SENTENCE = re.compile(r"(?<=[.!?])\s+")
 NUMBER = re.compile(r"(?<![\w.])-?\d[\d,]*(?:\.\d+)?%?")
 
 
@@ -59,6 +71,11 @@ def _r(x: float | None, nd: int = 0):
         return None
     v = round(x, nd)
     return int(v) if nd == 0 else v
+
+
+def _direction(estimate: float) -> str:
+    """Gold facts are signed relative to the player's usual: positive = ahead, negative = behind."""
+    return "ahead of your usual" if estimate > 0 else "behind your usual"
 
 
 def facts(report: dict) -> dict:
@@ -79,6 +96,7 @@ def facts(report: dict) -> dict:
             "tilt.gold_after_loss": _r(t["shrunk"]["estimate"] * g),
             "tilt.gold_low": _r(t["shrunk"]["low"] * g),
             "tilt.gold_high": _r(t["shrunk"]["high"] * g),
+            "tilt.direction": _direction(t["shrunk"]["estimate"]),
         }
     f["cooldown.supported"] = bool(c["supported"])
     for name in ("quick_requeue", "after_a_break"):
@@ -86,6 +104,7 @@ def facts(report: dict) -> dict:
         if iv:
             f[f"cooldown.{name}.gold"] = _r(iv["estimate"] * g)
             f[f"cooldown.{name}.games"] = iv["n"]
+            f[f"cooldown.{name}.direction"] = _direction(iv["estimate"])
     f |= {
         "stop_rule.supported": bool(s["supported"]),
         "stop_rule.after_losses": s["after_losses_in_a_row"],
@@ -185,6 +204,22 @@ def verify(out: CoachOutput, fs: dict) -> Verdict:
             v.violations.append(
                 f"finding {i + 1}: claims an effect but {', '.join(sorted(unsupported))} isn't supported"
             )
+
+    direction = fs.get("tilt.direction", "")
+    wrong = SAYS_BEHIND if direction.startswith("ahead") else SAYS_AHEAD if direction else None
+    if wrong is not None:
+        for where, text, _ in texts:
+            for sentence in SENTENCE.split(text):
+                if (
+                    GOLD_CONTEXT.search(sentence)
+                    and not COOLDOWN_CONTEXT.search(sentence)
+                    and not HEDGES.search(sentence)
+                    and wrong.search(sentence)
+                ):
+                    v.violations.append(
+                        f"{where}: gets the direction wrong; after a loss the player is {direction}"
+                    )
+                    break
 
     for i, r in enumerate(out.recommendations):
         needs = APPROVED_ACTIONS[r.action]
@@ -289,6 +324,7 @@ You get a fact sheet (JSON) and nothing else. Rules:
 - Use only numbers that appear in the fact sheet, written exactly as given (rounded integers; percentages with a % sign). Don't compute new numbers, ranges or differences.
 - Every finding lists the fact IDs it relies on.
 - A block whose `<block>.supported` is false shows no reliable effect. Say so plainly ("no clear effect"); never describe it as an effect, a trend or "a slight" anything.
+- Gold facts are signed relative to the player's usual: positive means ahead, negative means behind. The `*.direction` facts say which; follow them, never assume a loss leads to a worse game.
 - Never say anything about whether matchmaking is fair; one player's games can't show that.
 - Recommendations: choose only from the allowed actions, and only when their evidence is supported. If nothing is supported, recommend keep_playing_as_usual.
 - Plain, warm, direct. Address the player as "you". No jargon (no "standard deviation", "interval", "shrinkage")."""
