@@ -34,6 +34,42 @@ from . import coach
 
 BLOCKS = ("tilt", "cooldown", "stop_rule")
 
+# USD per million tokens, Claude Opus 5.5 standard (platform.claude.com/docs/en/about-claude/pricing,
+# checked 2026-11-25). Thinking tokens are billed as output and are included in output_tokens.
+PRICE_IN, PRICE_OUT = 4.0, 20.0
+
+
+class BudgetExceeded(Exception):
+    pass
+
+
+class Metered:
+    """Wraps an Anthropic client: adds up the cost of every call and stops before the budget runs out."""
+
+    def __init__(self, client, budget_usd: float | None = None):
+        self.calls, self.input_tokens, self.output_tokens = 0, 0, 0
+        self.budget = budget_usd
+        self.beta = type("Beta", (), {})()
+        self.beta.messages = self
+        self._messages = client.beta.messages
+
+    @property
+    def cost(self) -> float:
+        return (self.input_tokens * PRICE_IN + self.output_tokens * PRICE_OUT) / 1e6
+
+    def parse(self, **kwargs):
+        # Stop when the next call could cross the budget (a call costs about $0.03).
+        if self.budget is not None and self.cost + 0.05 > self.budget:
+            raise BudgetExceeded(f"stopped at ${self.cost:.2f} of a ${self.budget:.2f} budget")
+        response = self._messages.parse(**kwargs)
+        self.calls += 1
+        u = response.usage
+        self.input_tokens += (
+            u.input_tokens + (u.cache_creation_input_tokens or 0) + (u.cache_read_input_tokens or 0)
+        )
+        self.output_tokens += u.output_tokens
+        return response
+
 
 def profiles(n: int = 50, seed: int = 0) -> list[dict]:
     """Synthetic reports covering the edge cases, deterministic for a seed."""
@@ -147,23 +183,41 @@ def _aggregate(rows: list[dict]) -> dict:
     }
 
 
-def evaluate(client, n: int = 50, seed: int = 0) -> dict:
-    verified, unverified, sources = [], [], []
-    for report in profiles(n, seed):
+def evaluate(client, n: int = 50, seed: int = 0, progress=None) -> dict:
+    """Runs both arms per profile. If the client raises (budget cap, empty balance), the profiles
+    finished so far are still scored and `stopped_early` says why."""
+    verified, unverified, sources, examples = [], [], [], []
+    stopped = None
+    for i, report in enumerate(profiles(n, seed)):
         fs = coach.facts(report)
-        result = coach.coach(report, client)
+        try:
+            result = coach.coach(report, client)
+            raw = coach._generate(client, coach.MODEL, fs, None)
+        except Exception as e:  # noqa: BLE001 - partial results are worth keeping
+            stopped = f"profile {i}: {type(e).__name__}: {str(e)[:200]}"
+            break
         verified.append(score(result.output, fs))
         sources.append(result.source)
-        raw = coach._generate(client, coach.MODEL, fs, None)
         if raw is not None:
             unverified.append(score(raw, fs))
+            problems = coach.verify(raw, fs).violations
+            if problems:
+                examples.append({"profile": i, "violations": problems, "note": raw.model_dump()})
+        if progress:
+            progress(i + 1, n)
     return {
         "model": coach.MODEL,
+        "profiles_requested": n,
+        "stopped_early": stopped,
         "verified": {
             **_aggregate(verified),
-            "template_rate": sources.count("template") / len(sources),
+            "template_rate": sources.count("template") / len(sources) if sources else None,
         },
-        "unverified": _aggregate(unverified),
+        "unverified": {
+            **_aggregate(unverified),
+            "failed_verification": len(examples),
+        },
+        "unverified_failures": examples,
     }
 
 
@@ -176,17 +230,32 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--yes", action="store_true", help="confirm the spend (about 2-3 model calls per profile)"
     )
+    parser.add_argument(
+        "--budget", type=float, default=2.0, help="stop before spending more than this (USD)"
+    )
     args = parser.parse_args(argv)
     if not args.yes:
         print(
-            f"This makes about {2 * args.n}-{3 * args.n} calls to {coach.MODEL}. Rerun with --yes to proceed."
+            f"This makes about {2 * args.n}-{3 * args.n} calls to {coach.MODEL} "
+            f"(about ${0.025 * 2.3 * args.n:.2f}). Rerun with --yes to proceed."
         )
         return 1
     import anthropic
     from dotenv import load_dotenv
 
     load_dotenv()
-    result = evaluate(anthropic.Anthropic(), args.n)
+    client = Metered(anthropic.Anthropic(), args.budget)
+    result = evaluate(
+        client,
+        args.n,
+        progress=lambda i, n: print(f"{i}/{n} profiles, ${client.cost:.2f}", flush=True),
+    )
+    result["cost"] = {
+        "calls": client.calls,
+        "input_tokens": client.input_tokens,
+        "output_tokens": client.output_tokens,
+        "usd": round(client.cost, 2),
+    }
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(result, indent=2))
     print(json.dumps(result, indent=2))

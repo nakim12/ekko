@@ -169,9 +169,13 @@ class FakeClient:
         self.kwargs.append(kw)
         self.prompts.append(kw["messages"][0]["content"])
         out = self.outputs.pop(0)
+        usage = SimpleNamespace(
+            input_tokens=1600, output_tokens=900, cache_creation_input_tokens=0,
+            cache_read_input_tokens=0,
+        )  # fmt: skip
         if out == "refusal":
-            return SimpleNamespace(stop_reason="refusal", parsed_output=None)
-        return SimpleNamespace(stop_reason="end_turn", parsed_output=out)
+            return SimpleNamespace(stop_reason="refusal", parsed_output=None, usage=usage)
+        return SimpleNamespace(stop_reason="end_turn", parsed_output=out, usage=usage)
 
 
 GOOD = _out(
@@ -251,3 +255,14 @@ def test_eval_separates_the_verified_and_unverified_arms():
     assert result["unverified"]["unsupported_claim_rate"] > 0
     assert result["verified"]["unsupported_claim_rate"] == 0
     assert result["verified"]["template_rate"] > 0
+
+
+def test_eval_budget_cap_stops_cleanly_and_keeps_partial_results():
+    from ekko_api import coach_eval
+
+    # Each fake call costs 1600 * $4/M + 900 * $20/M = $0.0244.
+    metered = coach_eval.Metered(FakeClient([GOOD] * 100), budget_usd=0.20)
+    result = coach_eval.evaluate(metered, n=10)
+    assert result["stopped_early"] and "BudgetExceeded" in result["stopped_early"]
+    assert 0 < result["verified"]["profiles"] < 10
+    assert metered.cost <= 0.20
