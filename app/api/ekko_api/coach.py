@@ -43,6 +43,7 @@ CLAIM_WORDS = re.compile(
 )
 HEDGES = re.compile(
     r"\b(no clear|no reliable|not clear|isn'?t clear|not enough|can'?t (?:tell|say)|"
+    r"(?:couldn'?t|could not|didn'?t|did not) find|"
     r"no (?:sign|evidence)|doesn'?t show|didn'?t show|too few|within the range of chance)\b",
     re.IGNORECASE,
 )
@@ -59,6 +60,13 @@ SAYS_BEHIND = re.compile(
     r"\b(behind|trail\w*|slips?|slipp\w*|worse|falls? (?:behind|back)|lose ground|down by)\b", re.I
 )
 SAYS_AHEAD = re.compile(r"\b(ahead|better|up by|gain\w*)\b", re.I)
+# "not worse", "don't play worse", "rather than behind": a negated word states the opposite. Seen in
+# the first eval: "you play better right after a loss, not worse: ... you're usually ahead".
+NEGATED = re.compile(
+    r"(?:\b(?:not|never|no|rather than|instead of)|n't)\s+(?:\w+\s+){0,2}?"
+    r"(?:behind|ahead|worse|better|trail\w*|slip\w*)\b",
+    re.I,
+)
 SENTENCE = re.compile(r"(?<=[.!?])\s+")
 NUMBER = re.compile(r"(?<![\w.])-?\d[\d,]*(?:\.\d+)?%?")
 
@@ -214,7 +222,7 @@ def verify(out: CoachOutput, fs: dict) -> Verdict:
                     GOLD_CONTEXT.search(sentence)
                     and not COOLDOWN_CONTEXT.search(sentence)
                     and not HEDGES.search(sentence)
-                    and wrong.search(sentence)
+                    and wrong.search(NEGATED.sub(" ", sentence))
                 ):
                     v.violations.append(
                         f"{where}: gets the direction wrong; after a loss the player is {direction}"

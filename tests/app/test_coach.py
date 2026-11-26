@@ -138,6 +138,31 @@ def test_gold_direction_must_match_the_facts():
     assert coach.verify(_out([behind, hedged]), fs_behind).ok
 
 
+def test_negated_direction_words_are_not_flagged():
+    # False alarms from the first eval run (2026-11-25): correct notes that negate the wrong word.
+    fs = coach.facts(_report(tilt=True, tilt_sign=1))
+    stop = Finding(
+        text="You won 55% of your games overall.", fact_ids=["stop_rule.overall_win_pct"]
+    )
+    right = Finding(text="After a loss you're 280 gold ahead.", fact_ids=["tilt.gold_after_loss"])
+    for summary in (
+        "You play better right after a loss, not worse: at minute 14 you're usually ahead "
+        "of your normal gold.",
+        "You don't play worse right after a loss: at minute 14 you're actually ahead of your "
+        "usual gold.",
+        "Your gold at minute 14 after a loss tends to be ahead of your usual, not behind.",
+    ):
+        assert coach.verify(_out([right, stop], summary=summary), fs).ok, summary
+    # Negation doesn't hide a real error elsewhere in the sentence.
+    bad = "You're not ahead; your gold falls behind after a loss."
+    assert not coach.verify(_out([right, stop], summary=bad), fs).ok
+    hedged = Finding(
+        text="We couldn't find a clear tilt effect in your games after a loss.",
+        fact_ids=["tilt.supported"],
+    )
+    assert coach.verify(_out([hedged, stop]), coach.facts(_report())).ok
+
+
 def test_finding_count_is_enforced():
     fs = coach.facts(_report())
     one = Finding(text="Losing streaks show no clear effect.", fact_ids=["stop_rule.supported"])
