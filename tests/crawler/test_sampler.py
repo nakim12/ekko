@@ -90,3 +90,23 @@ async def test_apex_draws_from_all_three_lists(tmp_path):
     assert len(players) == 6
     assert all(p["stratum"] == APEX for p in players)
     assert {p["tier"] for p in players} <= {"MASTER", "GRANDMASTER", "CHALLENGER"}
+
+
+def test_phase0_exclusion_list_is_required(tmp_path):
+    import json
+
+    import pytest
+
+    from crawler.config import Settings
+    from crawler.phase1 import phase0_puuids
+
+    s = Settings(riot_api_key="RGAPI-test", data_dir=tmp_path)
+    with pytest.raises(FileNotFoundError):
+        phase0_puuids(s)  # missing file must not mean "exclude no one"
+    path = s.raw_dir / "phase0" / "players.json"
+    path.parent.mkdir(parents=True)
+    path.write_text("[]")
+    with pytest.raises(ValueError):
+        phase0_puuids(s)
+    path.write_text(json.dumps([{"puuid": "a"}, {"puuid": "b"}]))
+    assert phase0_puuids(s) == {"a", "b"}

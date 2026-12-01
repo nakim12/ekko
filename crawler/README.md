@@ -50,6 +50,20 @@ Q2 shares the `americas` host with the crawl, so it slows the crawl somewhat whi
 
 **Storage:** timelines are about 60 KB each in zstd Parquet, so the full crawl plus Q2 is about 25 GB.
 
+## Run locally (what's running now)
+
+Started 2026-11-30 on the user's Mac instead of Fly, to avoid a monthly bill. Same supervisor, data lands directly in `data/` (no copy-back needed):
+
+```bash
+scripts/crawl_local.sh start    # detached, under caffeinate; restarts after crashes
+scripts/crawl_local.sh status   # running?, last log lines, crawl progress
+scripts/crawl_local.sh stop
+```
+
+Log: `data/raw/phase1/crawl.log`. Sleep or a closed lid pauses everything; the crawl resumes where it left off, but Q2 matches whose 24 h rank window passes while the Mac is off are skipped (Q2 just takes longer to reach 10,000). Don't run the report app against the real Riot API at the same time: it shares the key's rate limit.
+
+The sampler refuses to run without `data/raw/phase0/players.json` (Phase 0 players are ineligible). That file isn't in git or the Docker image, so a Fly deploy must copy it onto the volume first.
+
 ## Deploy to Fly.io
 
 One machine runs `crawler.supervisor` with a volume at `/data`. A Fly volume attaches to a single machine, and rate limits are per key, so the crawl and the scheduled jobs share one process instead of separate cron machines or GitHub Actions.

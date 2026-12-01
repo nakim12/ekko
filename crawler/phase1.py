@@ -39,8 +39,18 @@ def log(message: str) -> None:
 
 
 def phase0_puuids(settings: Settings) -> set[str]:
+    """Phase 0 players are ineligible (PREREGISTRATION.md section 3). A missing file must not
+    silently mean "exclude no one" (it isn't in git or the Docker image), so it's an error."""
     path = settings.raw_dir / "phase0" / "players.json"
-    return {p["puuid"] for p in json.loads(path.read_text())} if path.exists() else set()
+    if not path.exists():
+        raise FileNotFoundError(
+            f"{path} is missing; Phase 0 players can't be excluded from the sample. Copy it from "
+            "the machine that ran Phase 0 before sampling."
+        )
+    puuids = {p["puuid"] for p in json.loads(path.read_text())}
+    if not puuids:
+        raise ValueError(f"{path} lists no players")
+    return puuids
 
 
 # --- sample ---
