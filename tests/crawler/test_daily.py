@@ -72,7 +72,9 @@ async def test_q2_records_ranks_placebo_history_and_statuses(tmp_path):
     status = {r["match_id"]: r["status"] for r in read_records(settings.raw_dir, "q2_matches")}
     assert status == {"NA1_10": "qualified", "NA1_11": "not_ranked_solo", "NA1_12": "too_old"}
 
-    ranks = [r for r in read_records(settings.raw_dir, "q2_ranks") if r["match_id"] == "NA1_10"]
+    all_ranks = read_records(settings.raw_dir, "q2_ranks")
+    assert not [r for r in all_ranks if r["match_id"] == "NA1_12"]  # expired: no lookups spent
+    ranks = [r for r in all_ranks if r["match_id"] == "NA1_10"]
     assert len(ranks) == 10
     assert {r["puuid"]: r["found"] for r in ranks}["x9"] is False
     assert {r["tier"] for r in ranks if r["found"]} == {"GOLD"}  # the solo entry, not flex

@@ -22,7 +22,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from crawler.config import Settings, load_settings
-from crawler.riot import RiotAPIError, RiotClient, client_scope
+from crawler.riot import RiotAPIError, RiotAuthError, RiotClient, client_scope
 from crawler.sampler import Sampler, SampleState
 from crawler.store import SegmentWriter, append_jsonl, read_jsonl, stored_ids
 
@@ -146,7 +146,7 @@ async def fetch(
                 try:
                     payload = await getter(match_id)
                 except RiotAPIError as e:
-                    if "invalid or expired" in str(e):
+                    if isinstance(e, RiotAuthError):
                         auth_error = e
                         return
                     append_jsonl(

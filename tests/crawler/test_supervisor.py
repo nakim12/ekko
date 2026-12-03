@@ -2,7 +2,7 @@ import asyncio
 
 from crawler import supervisor
 from crawler.config import Settings
-from crawler.riot import RiotAPIError
+from crawler.riot import RiotAPIError, RiotAuthError
 from crawler.store import append_jsonl
 
 
@@ -28,7 +28,7 @@ async def test_scheduled_jobs_wait_for_the_sample_then_share_the_client(tmp_path
     async def q2(s, *args, client):
         clients.add(id(client))
         calls.append("q2")
-        raise RiotAPIError("401 from Riot: API key invalid or expired")  # end the run
+        raise RiotAuthError("401 from Riot: API key invalid or expired")  # end the run
 
     monkeypatch.setattr(supervisor, "crawl", crawl)
     monkeypatch.setattr(supervisor.daily, "snapshots", snapshots)
@@ -42,7 +42,7 @@ async def test_scheduled_jobs_wait_for_the_sample_then_share_the_client(tmp_path
 
 async def test_expired_key_in_the_crawl_stops_everything(tmp_path, monkeypatch):
     async def crawl(s, client):
-        raise RiotAPIError("401 from Riot: API key invalid or expired")
+        raise RiotAuthError("401 from Riot: API key invalid or expired")
 
     async def never(s, client):
         await asyncio.sleep(3600)
@@ -50,3 +50,22 @@ async def test_expired_key_in_the_crawl_stops_everything(tmp_path, monkeypatch):
     monkeypatch.setattr(supervisor, "crawl", crawl)
     monkeypatch.setattr(supervisor, "scheduled", never)
     assert await asyncio.wait_for(supervisor.supervise(_settings(tmp_path)), 5) == 2
+
+
+async def test_other_riot_errors_crash_so_the_run_is_restarted(tmp_path, monkeypatch):
+    # Regression (2026-12-02): retries exhausted during a network outage stopped the run as if
+    # the key were dead, and nothing restarted it for 18 hours.
+    async def crawl(s, client):
+        raise RiotAPIError("gave up after 6 attempts: https://americas.api.riotgames.com/...")
+
+    async def never(s, client):
+        await asyncio.sleep(3600)
+
+    monkeypatch.setattr(supervisor, "crawl", crawl)
+    monkeypatch.setattr(supervisor, "scheduled", never)
+    try:
+        await asyncio.wait_for(supervisor.supervise(_settings(tmp_path)), 5)
+    except RiotAPIError:
+        pass
+    else:
+        raise AssertionError("expected the error to propagate (exit 1, restart)")

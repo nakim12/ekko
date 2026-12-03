@@ -2,7 +2,7 @@
 
 Async Riot API client and crawl jobs (Phases 0–1).
 
-- `riot.py`: `httpx` async client with a sliding-window rate limiter per routing host, `Retry-After` on 429, backoff on 5xx and network errors, 404 → `None`, 401/403 → `RiotAPIError`.
+- `riot.py`: `httpx` async client with a sliding-window rate limiter per routing host, `Retry-After` on 429, backoff on 5xx and network errors, 404 → `None`, 401/403 → `RiotAuthError` (stops the run); other failures → `RiotAPIError` (the supervisor crashes and is restarted).
 - `store.py`: the raw landing zone. API documents are written as immutable Parquet segments (`data/raw/<kind>/dt=<date>/part-*.parquet`, temp file then rename). What's stored is the checkpoint, so every job resumes after a crash or an expired key.
 - `sampler.py`, `phase1.py`: the stratified sample and the main crawl.
 - `daily.py`: rank snapshots and the Q2 collection.

@@ -21,7 +21,11 @@ MAX_ATTEMPTS = 6
 
 
 class RiotAPIError(RuntimeError):
-    pass
+    """A request that failed for good (bad status, retries exhausted). Rerunning may help."""
+
+
+class RiotAuthError(RiotAPIError):
+    """401/403: the key is invalid, expired or revoked. Rerunning won't help."""
 
 
 class RateLimiter:
@@ -100,7 +104,7 @@ class RiotClient:
                 await asyncio.sleep(min(2**attempt, 30))
                 continue
             if status in (401, 403):
-                raise RiotAPIError(f"{status} from Riot: API key invalid or expired")
+                raise RiotAuthError(f"{status} from Riot: API key invalid or expired")
             raise RiotAPIError(f"{status} from Riot for {url}: {response.text[:200]}")
         raise RiotAPIError(f"gave up after {MAX_ATTEMPTS} attempts: {url}")
 

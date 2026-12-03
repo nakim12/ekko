@@ -207,6 +207,17 @@ class Q2Collector:
         others = [p for p in puuids if p != focal]
         placebo = rng.choice(others)
         autofill = rng.random() < self.autofill_rate
+        if self.now() - game_end > LOOKUP_DEADLINE:
+            # Already past the deadline (e.g. the machine slept mid-run): it can't qualify, so skip
+            # the ~40 rank and history requests. 167 of the first 507 matches were like this.
+            return self._register(
+                match_id,
+                "too_old",
+                focal_puuid=focal,
+                placebo_puuid=placebo,
+                autofill_sample=autofill,
+                game_end_at=game_end,
+            )
 
         entries = await asyncio.gather(*(self.client.ranked_entry_by_puuid(p) for p in puuids))
         looked_up_at = self.now()

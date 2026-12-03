@@ -22,7 +22,7 @@ from datetime import UTC, datetime, timedelta
 from crawler import daily, phase1
 from crawler.config import Settings, load_settings
 from crawler.phase1 import control_dir, log
-from crawler.riot import RiotAPIError, RiotClient
+from crawler.riot import RiotAuthError, RiotClient
 from crawler.store import read_jsonl
 
 Q2_EVERY = timedelta(hours=6)
@@ -40,23 +40,34 @@ async def crawl(settings: Settings, client: RiotClient) -> None:
     await phase1.sample(settings, per_tier=250, apex=250, seed=SEED, client=client)
     await phase1.match_ids(settings, games=phase1.GAMES_PER_PLAYER, client=client)
     if await phase1.fetch(settings, concurrency=10, max_docs=None, client=client) == 2:
-        raise RiotAPIError("401/403 from Riot: API key invalid or expired")
+        raise RiotAuthError("401/403 from Riot: API key invalid or expired")
     log("crawl: complete")
 
 
-async def scheduled(settings: Settings, client: RiotClient) -> None:
-    last_snapshot_day = None
-    last_q2: datetime | None = None
+async def _snapshot_loop(settings: Settings, client: RiotClient) -> None:
+    last_day = None
     while True:
         now = datetime.now(UTC)
-        if sample_exists(settings):
-            if last_snapshot_day != now.date():
-                await daily.snapshots(settings, client=client)
-                last_snapshot_day = now.date()
-            if last_q2 is None or now - last_q2 >= Q2_EVERY:
-                await daily.q2(settings, Q2_WINDOW_HOURS, Q2_MAX_MATCHES, SEED, client=client)
-                last_q2 = now
+        if sample_exists(settings) and last_day != now.date():
+            await daily.snapshots(settings, client=client)
+            last_day = now.date()
         await asyncio.sleep(POLL_SECONDS)
+
+
+async def _q2_loop(settings: Settings, client: RiotClient) -> None:
+    last: datetime | None = None
+    while True:
+        now = datetime.now(UTC)
+        if sample_exists(settings) and (last is None or now - last >= Q2_EVERY):
+            await daily.q2(settings, Q2_WINDOW_HOURS, Q2_MAX_MATCHES, SEED, client=client)
+            last = now
+        await asyncio.sleep(POLL_SECONDS)
+
+
+async def scheduled(settings: Settings, client: RiotClient) -> None:
+    """Snapshots and Q2 on independent schedules: a Q2 run can take many hours (longer if the
+    machine sleeps), and on 2026-12-02 one blocked that day's snapshot when they ran in series."""
+    await asyncio.gather(_snapshot_loop(settings, client), _q2_loop(settings, client))
 
 
 async def supervise(settings: Settings) -> int:
@@ -66,14 +77,17 @@ async def supervise(settings: Settings) -> int:
             asyncio.create_task(scheduled(settings, client)),
         ]
         try:
-            # The crawl finishing is normal; the scheduler runs forever. Any error ends the run.
+            # The crawl finishing is normal; the scheduler runs forever. A rejected key ends the run
+            # cleanly; any other error (e.g. retries exhausted while the network was down) crashes
+            # it so it gets restarted. On 2026-12-02 a network outage during laptop sleep was
+            # treated as a dead key and the local crawl sat stopped for 18 hours.
             pending = set(jobs)
             while pending:
                 done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
                 for task in done:
                     if task.exception() is not None:
                         raise task.exception()
-        except RiotAPIError as e:
+        except RiotAuthError as e:
             log(f"supervisor: stopped: {e}")
             return 2
         finally:
